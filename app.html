@@ -1,0 +1,409 @@
+<script>
+"use strict";
+
+const root = document;
+const habitList = root.querySelector("#habit-list");
+const emptyState = root.querySelector("#empty-state");
+const createForm = root.querySelector("#create-form");
+const inactiveSection = root.querySelector("#inactive-section");
+const inactiveList = root.querySelector("#inactive-list");
+const notice = root.querySelector("#notice");
+const todayLabel = root.querySelector("#today-label");
+const dateFormatter = new Intl.DateTimeFormat("es", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+const shortDateFormatter = new Intl.DateTimeFormat("es", {
+  weekday: "short",
+  day: "numeric",
+});
+const fullDateFormatter = new Intl.DateTimeFormat("es", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
+let habits = [];
+let dataReady = false;
+let pending = false;
+let appError = "";
+let selectedDates = {};
+
+function localDateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function dateFromKey(key) {
+  const [year, month, day] = key.split("-").map(Number);
+  return new Date(year, month - 1, day, 12);
+}
+
+function getLastSevenDays(today = new Date()) {
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12);
+  start.setDate(start.getDate() - 6);
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(start);
+    date.setDate(start.getDate() + index);
+    return date;
+  });
+}
+
+function getCurrentStreak(habit, today = new Date()) {
+  const todayKey = localDateKey(today);
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = localDateKey(yesterday);
+  const cursorKey = habit.entries[todayKey] && habit.entries[todayKey].done
+    ? todayKey
+    : habit.entries[yesterdayKey] && habit.entries[yesterdayKey].done
+      ? yesterdayKey
+      : null;
+
+  if (!cursorKey) return 0;
+
+  let streak = 0;
+  let cursor = dateFromKey(cursorKey);
+  while (true) {
+    const entry = habit.entries[localDateKey(cursor)];
+    if (!entry || !entry.done) return streak;
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+}
+
+function isValidHabit(habit) {
+  if (!habit || typeof habit !== "object") return false;
+  if (typeof habit.id !== "string" || !habit.id) return false;
+  if (typeof habit.name !== "string" || typeof habit.emoji !== "string") return false;
+  if (typeof habit.goal !== "string" || typeof habit.active !== "boolean") return false;
+  if (!habit.entries || typeof habit.entries !== "object" || Array.isArray(habit.entries)) return false;
+
+  return Object.entries(habit.entries).every(([key, entry]) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(key)
+    && entry
+    && typeof entry.done === "boolean"
+    && typeof entry.result === "string");
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;",
+  })[character]);
+}
+
+function showNotice(message) {
+  notice.textContent = message;
+  notice.hidden = false;
+}
+
+function getEntry(habit, dateKey) {
+  return habit.entries[dateKey] || { done: false, result: "" };
+}
+
+function serverCall(method, args = []) {
+  return new Promise((resolve, reject) => {
+    const runner = google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(reject);
+
+    switch (method) {
+      case "getTrackerData":
+        runner.getTrackerData();
+        break;
+      case "createHabit":
+        runner.createHabit(args[0]);
+        break;
+      case "setHabitActive":
+        runner.setHabitActive(args[0], args[1]);
+        break;
+      case "updateDailyEntry":
+        runner.updateDailyEntry(args[0], args[1], args[2]);
+        break;
+      default:
+        reject(new Error("La operación solicitada no está disponible."));
+    }
+  });
+}
+
+function errorMessage(error) {
+  return error && typeof error.message === "string"
+    ? error.message
+    : String(error || "Error desconocido.");
+}
+
+function loadData() {
+  if (typeof google === "undefined" || !google.script || !google.script.run) {
+    appError = "Abre la aplicación desde su URL de Google Apps Script, no desde un archivo local.";
+    render();
+    return;
+  }
+
+  pending = true;
+  render();
+  serverCall("getTrackerData")
+    .then((data) => {
+      if (!data || !Array.isArray(data.habits) || !data.habits.every(isValidHabit)) {
+        throw new Error("Google Sheets devolvió datos con un formato inesperado.");
+      }
+      habits = data.habits;
+      dataReady = true;
+      pending = false;
+      appError = "";
+      render();
+    })
+    .catch((error) => {
+      pending = false;
+      appError = `No se pudieron cargar los datos de Google Sheets. ${errorMessage(error)}`;
+      render();
+    });
+}
+
+function runMutation(method, args, onSuccess) {
+  pending = true;
+  appError = "";
+  render();
+  serverCall(method, args)
+    .then((result) => {
+      onSuccess(result);
+      pending = false;
+      appError = "";
+      render();
+    })
+    .catch((error) => {
+      pending = false;
+      appError = `No se pudo guardar el cambio. ${errorMessage(error)}`;
+      render();
+    });
+}
+
+function renderDay(habit, date, selectedKey) {
+  const key = localDateKey(date);
+  const entry = getEntry(habit, key);
+  const isToday = key === localDateKey(new Date());
+  const dateParts = shortDateFormatter.formatToParts(date);
+  const weekday = dateParts.find((part) => part.type === "weekday").value.replace(".", "");
+  const dayNumber = dateParts.find((part) => part.type === "day").value;
+  const selected = selectedKey === key;
+  const disabled = !dataReady || pending ? "disabled" : "";
+
+  return `
+    <div class="day-cell${isToday ? " is-today" : ""}${selected ? " is-selected" : ""}">
+      <button
+        class="day-date-select"
+        type="button"
+        data-action="select-day"
+        data-habit-id="${escapeHtml(habit.id)}"
+        data-date="${key}"
+        aria-label="Seleccionar ${escapeHtml(fullDateFormatter.format(date))} para el resultado diario"
+        aria-pressed="${selected}"
+        ${disabled}
+      ><span>${escapeHtml(weekday)}</span><time datetime="${key}">${escapeHtml(dayNumber)}</time></button>
+      <button
+        class="day-toggle"
+        type="button"
+        data-action="toggle-day"
+        data-habit-id="${escapeHtml(habit.id)}"
+        data-date="${key}"
+        aria-label="${entry.done ? "Desmarcar" : "Marcar"} ${escapeHtml(habit.name)} para el ${escapeHtml(fullDateFormatter.format(date))}"
+        aria-pressed="${entry.done}"
+        ${disabled}
+      ><span class="check-mark" aria-hidden="true">${entry.done ? "✓" : "·"}</span></button>
+      <p class="day-result" title="${escapeHtml(entry.result || "Sin resultado diario")}">${entry.result ? escapeHtml(entry.result) : "—"}</p>
+    </div>`;
+}
+
+function renderHabit(habit, days, todayKey) {
+  const selectedKey = selectedDates[habit.id] || todayKey;
+  const selectedDate = dateFromKey(selectedKey);
+  const selectedEntry = getEntry(habit, selectedKey);
+  const streak = getCurrentStreak(habit);
+  const goal = habit.goal
+    ? `<p class="habit-goal">Meta: ${escapeHtml(habit.goal)}</p>`
+    : '<p class="habit-goal">Una intención para cada día.</p>';
+  const disabled = !dataReady || pending ? "disabled" : "";
+
+  return `
+    <article class="habit-card" aria-labelledby="habit-${escapeHtml(habit.id)}">
+      <div class="habit-top">
+        <div class="habit-identity">
+          <span class="habit-emoji" aria-hidden="true">${escapeHtml(habit.emoji)}</span>
+          <div>
+            <h3 class="habit-name" id="habit-${escapeHtml(habit.id)}">${escapeHtml(habit.name)}</h3>
+            ${goal}
+          </div>
+        </div>
+        <div class="habit-actions">
+          <div class="streak" aria-label="Racha actual: ${streak} ${streak === 1 ? "día" : "días"}">
+            <strong>${streak} <span aria-hidden="true">✳</span></strong>
+            <span>${streak === 1 ? "día de racha" : "días de racha"}</span>
+          </div>
+          <button
+            class="text-button pause-button"
+            type="button"
+            data-action="deactivate"
+            data-habit-id="${escapeHtml(habit.id)}"
+            ${disabled}
+          >Pausar</button>
+        </div>
+      </div>
+      <div class="week-grid" aria-label="Registros diarios de ${escapeHtml(habit.name)}">
+        ${days.map((date) => renderDay(habit, date, selectedKey)).join("")}
+      </div>
+      <form class="result-editor" data-habit-id="${escapeHtml(habit.id)}" data-date="${selectedKey}">
+        <label>
+          <span>Resultado del ${escapeHtml(dateFormatter.format(selectedDate))}</span>
+          <input
+            name="result"
+            type="text"
+            maxlength="120"
+            value="${escapeHtml(selectedEntry.result)}"
+            placeholder="Opcional, por ejemplo: 2 litros"
+            ${disabled}
+          >
+        </label>
+        <button class="text-button" type="submit" ${disabled}>Guardar resultado</button>
+      </form>
+    </article>`;
+}
+
+function renderInactive(habit) {
+  const goalText = habit.goal ? ` · Meta: ${escapeHtml(habit.goal)}` : "";
+  const disabled = !dataReady || pending ? "disabled" : "";
+  return `
+    <li class="inactive-item">
+      <span class="inactive-identity">
+        <span class="inactive-emoji" aria-hidden="true">${escapeHtml(habit.emoji)}</span>
+        <span>${escapeHtml(habit.name)}${goalText}</span>
+      </span>
+      <button
+        class="text-button"
+        type="button"
+        data-action="activate"
+        data-habit-id="${escapeHtml(habit.id)}"
+        ${disabled}
+      >Reactivar</button>
+    </li>`;
+}
+
+function render() {
+  const now = new Date();
+  const todayKey = localDateKey(now);
+  const days = getLastSevenDays(now);
+  const activeHabits = habits.filter((habit) => habit.active);
+  const inactiveHabits = habits.filter((habit) => !habit.active);
+
+  todayLabel.textContent = dateFormatter.format(now);
+  habitList.innerHTML = activeHabits.map((habit) => renderHabit(habit, days, todayKey)).join("");
+  emptyState.hidden = !dataReady || activeHabits.length > 0;
+  inactiveSection.hidden = !dataReady || inactiveHabits.length === 0;
+  inactiveList.innerHTML = inactiveHabits.map(renderInactive).join("");
+  createForm.querySelectorAll("input, button").forEach((control) => {
+    control.disabled = !dataReady || pending;
+  });
+
+  if (appError) showNotice(appError);
+  else if (!dataReady) showNotice("Conectando con tu hoja de Google Sheets…");
+  else notice.hidden = true;
+}
+
+createForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!dataReady || pending) return;
+
+  const formData = new FormData(createForm);
+  const payload = {
+    name: String(formData.get("name") || "").trim(),
+    emoji: String(formData.get("emoji") || "").trim(),
+    goal: String(formData.get("goal") || "").trim(),
+  };
+  if (!payload.name || !payload.emoji) {
+    showNotice("Escribe un nombre y elige un emoji para crear el hábito.");
+    return;
+  }
+
+  runMutation("createHabit", [payload], (habit) => {
+    habits.push(habit);
+    selectedDates[habit.id] = localDateKey(new Date());
+    createForm.reset();
+  });
+});
+
+habitList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-action]");
+  if (!button || !dataReady || pending) return;
+
+  const habit = habits.find((item) => item.id === button.dataset.habitId);
+  if (!habit) return;
+  const dateKey = button.dataset.date;
+
+  if (button.dataset.action === "select-day") {
+    selectedDates[habit.id] = dateKey;
+    render();
+    return;
+  }
+
+  if (button.dataset.action === "deactivate") {
+    runMutation("setHabitActive", [habit.id, false], (result) => {
+      habit.active = result.active;
+    });
+    return;
+  }
+
+  if (button.dataset.action === "toggle-day") {
+    const previousEntry = getEntry(habit, dateKey);
+    selectedDates[habit.id] = dateKey;
+    runMutation("updateDailyEntry", [
+      habit.id,
+      dateKey,
+      { done: !previousEntry.done, result: previousEntry.result },
+    ], (entry) => {
+      habit.entries[dateKey] = { done: entry.done, result: entry.result };
+    });
+  }
+});
+
+habitList.addEventListener("submit", (event) => {
+  const form = event.target.closest(".result-editor");
+  if (!form) return;
+  event.preventDefault();
+  if (!dataReady || pending) return;
+
+  const habit = habits.find((item) => item.id === form.dataset.habitId);
+  if (!habit) return;
+  const dateKey = form.dataset.date;
+  const result = String(new FormData(form).get("result") || "").trim();
+  const previousEntry = getEntry(habit, dateKey);
+
+  runMutation("updateDailyEntry", [
+    habit.id,
+    dateKey,
+    { done: previousEntry.done, result: result },
+  ], (entry) => {
+    if (!entry.done && !entry.result) delete habit.entries[dateKey];
+    else habit.entries[dateKey] = { done: entry.done, result: entry.result };
+  });
+});
+
+inactiveList.addEventListener("click", (event) => {
+  const button = event.target.closest('button[data-action="activate"]');
+  if (!button || !dataReady || pending) return;
+
+  const habit = habits.find((item) => item.id === button.dataset.habitId);
+  if (!habit) return;
+  runMutation("setHabitActive", [habit.id, true], (result) => {
+    habit.active = result.active;
+  });
+});
+
+render();
+loadData();
+</script>

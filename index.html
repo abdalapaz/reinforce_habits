@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f7f3">
+    <meta name="description" content="Un espacio sencillo para acompañar tus hábitos, un día a la vez.">
+    <title>Ritual — tus hábitos, día a día</title>
+    <?!= include("styles"); ?>
+  </head>
+  <body>
+    <main class="page-shell">
+      <header class="topbar">
+        <a class="wordmark" href="#" aria-label="Ritual, inicio">
+          <span class="wordmark-mark" aria-hidden="true">r.</span>
+          <span>ritual</span>
+        </a>
+        <p class="topbar-note">Pequeños pasos, grandes cambios.</p>
+      </header>
+
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">TU ESPACIO, TU RITMO</p>
+        <h1 id="page-title">Un día a la vez.</h1>
+        <p class="intro-copy">Lo que haces con constancia se convierte en parte de ti.</p>
+      </section>
+
+      <section class="tracker-section" aria-labelledby="today-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">TU SEMANA</p>
+            <h2 id="today-heading">Últimos 7 días</h2>
+          </div>
+          <p class="today-label" id="today-label"></p>
+        </div>
+        <p class="storage-note"><span class="storage-dot" aria-hidden="true"></span> Tus hábitos se guardan en tu hoja privada de Google Sheets.</p>
+        <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
+        <div class="habit-list" id="habit-list"></div>
+        <div class="empty-state" id="empty-state" hidden>
+          <span class="empty-icon" aria-hidden="true">✳</span>
+          <h3>Todo empieza con uno.</h3>
+          <p>Crea tu primer hábito y empieza a construir una rutina que se sienta tuya.</p>
+        </div>
+      </section>
+
+      <section class="manage-section" aria-labelledby="manage-heading">
+        <div class="section-heading manage-heading">
+          <div>
+            <p class="eyebrow">A TU MANERA</p>
+            <h2 id="manage-heading">Tus hábitos</h2>
+          </div>
+        </div>
+        <form class="create-form" id="create-form">
+          <div class="form-intro">
+            <span class="form-icon" aria-hidden="true">＋</span>
+            <div>
+              <h3>Crear un hábito</h3>
+              <p>Ponle una intención a tus días.</p>
+            </div>
+          </div>
+          <div class="form-fields">
+            <label class="field field-name">
+              <span>Nombre</span>
+              <input name="name" type="text" maxlength="60" placeholder="Ej. Salir a caminar" autocomplete="off" required>
+            </label>
+            <label class="field field-emoji">
+              <span>Emoji</span>
+              <input name="emoji" type="text" maxlength="12" placeholder="🌿" aria-label="Emoji del hábito" required>
+            </label>
+            <label class="field field-goal">
+              <span>Mi meta <span class="optional">(opcional)</span></span>
+              <input name="goal" type="text" maxlength="120" placeholder="Ej. 20 minutos al día" autocomplete="off">
+            </label>
+            <button class="primary-button" type="submit">Agregar hábito <span aria-hidden="true">↗</span></button>
+          </div>
+        </form>
+
+        <div class="inactive-section" id="inactive-section" hidden>
+          <h3 class="inactive-title">Hábitos pausados</h3>
+          <ul class="inactive-list" id="inactive-list"></ul>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>Hecho para volver a empezar, cada día.</span>
+        <span class="footer-spark" aria-hidden="true">✳</span>
+      </footer>
+    </main>
+    <?!= include("app"); ?>
+  </body>
+</html>
